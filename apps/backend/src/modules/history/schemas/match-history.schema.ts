@@ -18,7 +18,7 @@ export class MatchHistory {
   @Prop({ type: String })
   aiModelVersion?: string; // vd: "minimax-v1" hoặc "rl-ppo-v3"
 
-  @Prop({ required: true, enum: ['PVP_LOCAL', 'PVE'] })
+  @Prop({ required: true, enum: ['PVP_LOCAL', 'PVP_ONLINE', 'PVE'] })
   mode: GameMode;
 
   @Prop({ enum: ['easy', 'medium', 'hard'] })

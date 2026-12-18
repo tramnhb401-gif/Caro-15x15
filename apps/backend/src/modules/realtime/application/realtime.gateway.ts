@@ -1,6 +1,11 @@
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import {
   TOTAL_CELLS,
   checkGameResult,
@@ -8,195 +13,220 @@ import {
   type GameStatus,
   type Player,
 } from '@caro/shared';
+import { WebSocket, WebSocketServer } from 'ws';
 import { AuthService } from '../../auth/application/auth.service';
 import {
-  computeAcceptKey,
-  decodeWsFrame,
-  encodeWsFrame,
-  sendWsJson,
-} from '../infrastructure/ws-codec';
+  HISTORY_REPOSITORY,
+  type IHistoryRepository,
+} from '../../history/domain/history.repository.port';
+
+const AUTH_TIMEOUT_MS = 5_000;
+const HEARTBEAT_MS = 30_000;
+const MAX_PAYLOAD_BYTES = 1024;
 
 interface ConnectedClient {
-  userId: string;
-  socket: Duplex;
+  userId: string | null; // null cho tới khi gửi event `auth` hợp lệ
+  ws: WebSocket;
   roomId: string | null;
+  alive: boolean;
 }
 
 interface PvPRoom {
   roomId: string;
   players: Partial<Record<Player, ConnectedClient>>;
+  // Lưu userId riêng để vẫn ghi được kết quả khi một người đã ngắt kết nối
+  playerIds: Partial<Record<Player, string>>;
   board: CellValue[];
+  moves: number[];
   currentTurn: Player;
   status: GameStatus;
   winner: Player | null;
   winningLine: number[];
+  saved: boolean;
 }
 
-// shortcut: Zero-dependency RFC 6455 WebSocket gateway (single-instance in-memory rooms); nâng cấp sang @nestjs/platform-ws + Redis Pub/Sub khi scale nhiều node.
+// shortcut: phòng PvP nằm trong RAM của 1 instance; nâng lên Redis Pub/Sub khi chạy nhiều node.
 @Injectable()
 export class RealtimeGateway implements OnModuleDestroy {
   private readonly logger = new Logger(RealtimeGateway.name);
   private readonly clients = new Set<ConnectedClient>();
   private readonly rooms = new Map<string, PvPRoom>();
+  private readonly wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_PAYLOAD_BYTES,
+  });
+  private heartbeat: NodeJS.Timeout | null = null;
 
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    @Inject(HISTORY_REPOSITORY)
+    private readonly historyRepo: IHistoryRepository,
+  ) {}
 
   attach(server: Server): void {
-    server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
-      void this.handleUpgrade(req, socket);
+    server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+      if (pathname !== '/ws') {
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.onConnection(ws));
     });
+    this.heartbeat = setInterval(() => this.checkHeartbeat(), HEARTBEAT_MS);
+    this.heartbeat.unref();
     this.logger.log('WebSocket Gateway attached on /ws');
   }
 
   onModuleDestroy(): void {
-    for (const client of this.clients) {
-      client.socket.destroy();
-    }
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    for (const client of this.clients) client.ws.terminate();
     this.clients.clear();
     this.rooms.clear();
+    this.wss.close();
   }
 
-  private async handleUpgrade(
-    req: IncomingMessage,
-    socket: Duplex,
-  ): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    if (url.pathname !== '/ws') {
-      socket.destroy();
-      return;
-    }
-
-    const token = url.searchParams.get('token');
-    const secKey = req.headers['sec-websocket-key'];
-    if (!token || typeof secKey !== 'string') {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const userId = await this.authService.getActiveUserId(token);
-    if (!userId) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const acceptKey = computeAcceptKey(secKey);
-    socket.write(
-      [
-        'HTTP/1.1 101 Switching Protocols',
-        'Upgrade: websocket',
-        'Connection: Upgrade',
-        `Sec-WebSocket-Accept: ${acceptKey}`,
-        '\r\n',
-      ].join('\r\n'),
-    );
-
-    const client: ConnectedClient = { userId, socket, roomId: null };
-    this.clients.add(client);
-    sendWsJson(socket, 'connected', { userId });
-
-    let buffer: Buffer = Buffer.alloc(0);
-    socket.on('data', (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      while (buffer.length > 0) {
-        const frame = decodeWsFrame(buffer);
-        if (!frame) break;
-        buffer = buffer.subarray(frame.bytesConsumed);
-
-        if (frame.opcode === 0x8) {
-          socket.end(encodeWsFrame(Buffer.alloc(0), 0x8));
-          break;
-        }
-        if (frame.opcode === 0x9) {
-          socket.write(encodeWsFrame(frame.payload, 0xa));
-          continue;
-        }
-        if (frame.opcode === 0x1) {
-          this.handleMessage(client, frame.payload.toString('utf8'));
-        }
+  private checkHeartbeat(): void {
+    for (const client of this.clients) {
+      if (!client.alive) {
+        client.ws.terminate();
+        continue;
       }
-    });
-
-    const cleanup = () => {
-      this.leaveCurrentRoom(client);
-      this.clients.delete(client);
-    };
-    socket.on('close', cleanup);
-    socket.on('error', cleanup);
+      client.alive = false;
+      client.ws.ping();
+    }
   }
 
-  private handleMessage(client: ConnectedClient, raw: string): void {
+  private onConnection(ws: WebSocket): void {
+    const client: ConnectedClient = {
+      userId: null,
+      ws,
+      roomId: null,
+      alive: true,
+    };
+    this.clients.add(client);
+
+    // Token gửi qua message đầu tiên (không nằm trên URL nên không lọt vào log/proxy)
+    const authTimer = setTimeout(() => {
+      if (!client.userId) ws.close(4001, 'auth timeout');
+    }, AUTH_TIMEOUT_MS);
+
+    ws.on('pong', () => {
+      client.alive = true;
+    });
+    ws.on('message', (data) => {
+      void this.handleMessage(client, data.toString()).catch((error: unknown) =>
+        this.logger.error(error instanceof Error ? error.message : String(error)),
+      );
+    });
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      this.clients.delete(client);
+      void this.leaveCurrentRoom(client);
+    });
+    ws.on('error', () => ws.terminate());
+  }
+
+  private async handleMessage(client: ConnectedClient, raw: string): Promise<void> {
     let parsed: { event?: string; payload?: Record<string, unknown> };
     try {
-      parsed = JSON.parse(raw) as {
-        event?: string;
-        payload?: Record<string, unknown>;
-      };
+      parsed = JSON.parse(raw) as typeof parsed;
     } catch {
       return;
     }
 
-    if (parsed.event === 'ping') {
-      sendWsJson(client.socket, 'pong', { ts: Date.now() });
+    if (parsed.event === 'auth') {
+      if (client.userId) return;
+      const token = String(parsed.payload?.token ?? '');
+      const userId = token
+        ? await this.authService.getActiveUserId(token)
+        : null;
+      if (!userId) {
+        client.ws.close(4401, 'unauthorized');
+        return;
+      }
+      client.userId = userId;
+      this.send(client.ws, 'connected', { userId });
       return;
     }
 
-    if (parsed.event === 'room:join') {
-      const roomId = String(parsed.payload?.roomId ?? '').trim();
-      if (!roomId) return;
-      this.joinRoom(client, roomId);
+    if (!client.userId) {
+      client.ws.close(4401, 'unauthorized');
       return;
     }
 
-    if (parsed.event === 'room:move') {
-      const moveIndex = Number(parsed.payload?.moveIndex);
-      this.handleRoomMove(client, moveIndex);
-      return;
-    }
-
-    if (parsed.event === 'room:leave') {
-      this.leaveCurrentRoom(client);
+    switch (parsed.event) {
+      case 'ping':
+        this.send(client.ws, 'pong', { ts: Date.now() });
+        break;
+      case 'room:join': {
+        const roomId = String(parsed.payload?.roomId ?? '').trim();
+        if (roomId) await this.joinRoom(client, roomId);
+        break;
+      }
+      case 'room:move':
+        await this.handleRoomMove(client, Number(parsed.payload?.moveIndex));
+        break;
+      case 'room:leave':
+        await this.leaveCurrentRoom(client);
+        break;
     }
   }
 
-  private joinRoom(client: ConnectedClient, roomId: string): void {
-    this.leaveCurrentRoom(client);
+  private async joinRoom(client: ConnectedClient, roomId: string): Promise<void> {
+    await this.leaveCurrentRoom(client);
     let room = this.rooms.get(roomId);
     if (!room) {
       room = {
         roomId,
         players: {},
+        playerIds: {},
         board: Array<CellValue>(TOTAL_CELLS).fill(null),
+        moves: [],
         currentTurn: 'X',
         status: 'PLAYING',
         winner: null,
         winningLine: [],
+        saved: false,
       };
       this.rooms.set(roomId, room);
     }
 
-    let role: Player | null = null;
-    if (!room.players.X) {
-      room.players.X = client;
-      role = 'X';
-    } else if (!room.players.O) {
-      room.players.O = client;
-      role = 'O';
-    } else {
-      sendWsJson(client.socket, 'room:error', { message: 'Phòng đã đủ 2 người.' });
+    if (room.status !== 'PLAYING') {
+      this.send(client.ws, 'room:error', { message: 'Ván đấu đã kết thúc.' });
+      return;
+    }
+    if (
+      room.playerIds.X === client.userId ||
+      room.playerIds.O === client.userId
+    ) {
+      this.send(client.ws, 'room:error', { message: 'Bạn đã ở trong phòng này.' });
       return;
     }
 
+    let role: Player;
+    if (!room.players.X) role = 'X';
+    else if (!room.players.O) role = 'O';
+    else {
+      this.send(client.ws, 'room:error', { message: 'Phòng đã đủ 2 người.' });
+      return;
+    }
+    room.players[role] = client;
+    room.playerIds[role] = client.userId!;
+
     client.roomId = roomId;
-    sendWsJson(client.socket, 'room:joined', { roomId, role });
+    this.send(client.ws, 'room:joined', { roomId, role });
     this.broadcastRoomState(room);
   }
 
-  private handleRoomMove(client: ConnectedClient, moveIndex: number): void {
+  private async handleRoomMove(
+    client: ConnectedClient,
+    moveIndex: number,
+  ): Promise<void> {
     if (!client.roomId) return;
     const room = this.rooms.get(client.roomId);
     if (!room || room.status !== 'PLAYING') return;
+    // Phải có đủ 2 người mới được đi
+    if (!room.players.X || !room.players.O) return;
 
     const actor: Player | null =
       room.players.X === client ? 'X' : room.players.O === client ? 'O' : null;
@@ -211,22 +241,37 @@ export class RealtimeGateway implements OnModuleDestroy {
     }
 
     room.board[moveIndex] = actor;
+    room.moves.push(moveIndex);
     const res = checkGameResult(room.board);
     room.status = res.status;
     room.winner = res.winner;
     room.winningLine = res.winningLine;
     room.currentTurn = actor === 'X' ? 'O' : 'X';
     this.broadcastRoomState(room);
+    if (room.status !== 'PLAYING') await this.persistResult(room);
   }
 
-  private leaveCurrentRoom(client: ConnectedClient): void {
+  private async leaveCurrentRoom(client: ConnectedClient): Promise<void> {
     if (!client.roomId) return;
     const room = this.rooms.get(client.roomId);
     client.roomId = null;
     if (!room) return;
 
-    if (room.players.X === client) delete room.players.X;
-    if (room.players.O === client) delete room.players.O;
+    const role: Player | null =
+      room.players.X === client ? 'X' : room.players.O === client ? 'O' : null;
+    if (!role) return;
+    delete room.players[role];
+
+    // Rời giữa ván khi đối thủ còn đó => đối thủ thắng (xử thua bỏ cuộc)
+    const opponent: Player = role === 'X' ? 'O' : 'X';
+    if (room.status === 'PLAYING' && room.players[opponent]) {
+      room.status = 'WIN';
+      room.winner = opponent;
+      room.winningLine = [];
+      this.broadcastRoomState(room);
+      await this.persistResult(room);
+    }
+    delete room.playerIds[role];
 
     if (!room.players.X && !room.players.O) {
       this.rooms.delete(room.roomId);
@@ -235,12 +280,41 @@ export class RealtimeGateway implements OnModuleDestroy {
     }
   }
 
+  // Lưu lịch sử + cập nhật Elo cho cả hai người chơi (đúng một lần mỗi ván)
+  private async persistResult(room: PvPRoom): Promise<void> {
+    if (room.saved || room.moves.length === 0) return;
+    room.saved = true;
+    const winner: Player | 'DRAW' = room.winner ?? 'DRAW';
+    for (const role of ['X', 'O'] as const) {
+      const userId = room.playerIds[role];
+      if (!userId) continue;
+      try {
+        await this.historyRepo.createMatch(userId, {
+          mode: 'PVP_ONLINE',
+          winner,
+          totalMoves: room.moves.length,
+          humanPlayer: role,
+          moves: room.moves,
+        });
+        await this.historyRepo.updatePlayerElo(userId, winner, role);
+      } catch (error) {
+        this.logger.error(
+          `Không lưu được kết quả PvP cho ${userId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+
+  private send(ws: WebSocket, event: string, payload: unknown): void {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event, payload }));
+  }
+
   private broadcastRoomState(room: PvPRoom): void {
     const payload = {
       roomId: room.roomId,
       players: {
-        X: room.players.X?.userId ?? null,
-        O: room.players.O?.userId ?? null,
+        X: room.playerIds.X ?? null,
+        O: room.playerIds.O ?? null,
       },
       board: room.board,
       currentTurn: room.currentTurn,
@@ -248,7 +322,9 @@ export class RealtimeGateway implements OnModuleDestroy {
       winner: room.winner,
       winningLine: room.winningLine,
     };
-    if (room.players.X) sendWsJson(room.players.X.socket, 'room:state', payload);
-    if (room.players.O) sendWsJson(room.players.O.socket, 'room:state', payload);
+    for (const role of ['X', 'O'] as const) {
+      const player = room.players[role];
+      if (player) this.send(player.ws, 'room:state', payload);
+    }
   }
 }

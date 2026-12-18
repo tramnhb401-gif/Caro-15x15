@@ -1,7 +1,7 @@
 export type Player = 'X' | 'O';
 export type CellValue = Player | null;
 export type GameStatus = 'PLAYING' | 'WIN' | 'DRAW';
-export type GameMode = 'PVP_LOCAL' | 'PVE';
+export type GameMode = 'PVP_LOCAL' | 'PVP_ONLINE' | 'PVE';
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface GameResult {

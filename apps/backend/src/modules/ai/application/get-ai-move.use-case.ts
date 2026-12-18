@@ -1,10 +1,12 @@
 import { resolve } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import {
   BadRequestException,
   Inject,
   Injectable,
   Logger,
   Optional,
+  type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
 import {
@@ -34,10 +36,16 @@ const DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
 const LINE_VALUES = [0, 3, 20, 200, 3_000, 1_000_000];
 
 @Injectable()
-export class GetAiMoveUseCase implements OnModuleInit {
+export class GetAiMoveUseCase implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GetAiMoveUseCase.name);
   private readonly rlAgent = new RlCaroAgent();
   private readonly rlModelLoaded: boolean;
+  private worker: Worker | null = null;
+  private nextRequestId = 1;
+  private readonly pending = new Map<
+    number,
+    { resolve: (r: AiMoveResponseDto) => void; reject: (e: Error) => void }
+  >();
   private readonly modelPath = resolve(process.cwd(), 'models/caro15-rl.json');
 
   constructor(
@@ -76,6 +84,56 @@ export class GetAiMoveUseCase implements OnModuleInit {
   async listRegisteredModels(): Promise<AiModelRecord[]> {
     if (!this.aiModelRepo) return [];
     return this.aiModelRepo.findAll();
+  }
+
+  onModuleDestroy(): void {
+    void this.worker?.terminate();
+  }
+
+  /**
+   * Tính nước đi trong worker thread để không làm đơ server.
+   * shortcut: 1 worker duy nhất (các request xếp hàng), nâng lên pool khi tải cao.
+   * Khi chạy từ mã TypeScript (test) không có file .js của worker nên tính đồng bộ.
+   */
+  async executeAsync(
+    board: CellValue[],
+    aiPlayer: Player,
+    difficulty: AiDifficulty,
+  ): Promise<AiMoveResponseDto> {
+    this.validate(board, aiPlayer, difficulty);
+    if (!__filename.endsWith('.js')) {
+      return this.execute(board, aiPlayer, difficulty);
+    }
+    const worker = this.getWorker();
+    const id = this.nextRequestId++;
+    return new Promise((resolvePromise, reject) => {
+      this.pending.set(id, { resolve: resolvePromise, reject });
+      worker.postMessage({ id, board, aiPlayer, difficulty });
+    });
+  }
+
+  private getWorker(): Worker {
+    if (this.worker) return this.worker;
+    const worker = new Worker(resolve(__dirname, 'ai-move.worker.js'));
+    worker.on(
+      'message',
+      (msg: { id: number; result?: AiMoveResponseDto; error?: string }) => {
+        const entry = this.pending.get(msg.id);
+        if (!entry) return;
+        this.pending.delete(msg.id);
+        if (msg.error !== undefined) entry.reject(new Error(msg.error));
+        else entry.resolve(msg.result as AiMoveResponseDto);
+      },
+    );
+    const fail = (error: Error) => {
+      this.worker = null;
+      for (const entry of this.pending.values()) entry.reject(error);
+      this.pending.clear();
+    };
+    worker.on('error', fail);
+    worker.on('exit', (code) => fail(new Error(`AI worker dừng (code ${code}).`)));
+    this.worker = worker;
+    return worker;
   }
 
   execute(

@@ -12,9 +12,9 @@ export class RegisterBodyDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: '123456' })
+  @ApiProperty({ example: 'matkhau123' })
   @IsString()
-  @MinLength(4)
+  @MinLength(8)
   password: string;
 }
 
@@ -25,6 +25,6 @@ export class LoginBodyDto {
 
   @ApiProperty({ example: '123456' })
   @IsString()
-  @MinLength(4)
+  @MinLength(1)
   password: string;
 }

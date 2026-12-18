@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react';
-import {
-  AiDifficulty,
-  CellValue,
-  GameMode,
-  GameResult,
-  Player,
-  checkGameResult,
-} from '@caro/shared';
+import type { AiDifficulty, GameMode, Player } from '@caro/shared';
+import { authService } from '../services/auth.service';
 import { gameService } from '../services/game.service';
+import { useAuthStore } from '../store/auth.store';
 import { useGameStore } from '../store/game.store';
 import { useHistory } from './useHistory';
-import { useAuth } from './useAuth';
 
+// Server là nguồn sự thật duy nhất: mọi nước đi, AI, kết quả, lịch sử và Elo đều do backend xử lý.
 export function useGame() {
   const matchId = useGameStore((state) => state.matchId);
   const board = useGameStore((state) => state.board);
@@ -24,83 +19,23 @@ export function useGame() {
   const result = useGameStore((state) => state.result);
 
   const initGame = useGameStore((state) => state.initGame);
-  const setBoard = useGameStore((state) => state.setBoard);
-  const setMoves = useGameStore((state) => state.setMoves);
-  const setCurrentTurn = useGameStore((state) => state.setCurrentTurn);
   const setAiThinking = useGameStore((state) => state.setAiThinking);
-  const setResult = useGameStore((state) => state.setResult);
   const syncFromServerMatch = useGameStore((state) => state.syncFromServerMatch);
   const resetBoard = useGameStore((state) => state.resetBoard);
 
-  const { addMatch, refreshHistory } = useHistory();
-  const { applyMatchOutcome } = useAuth();
+  const { refreshHistory } = useHistory();
 
   // Tăng token mỗi khi reset/start game để vô hiệu hóa phản hồi cũ đang bay về
   const sessionRef = useRef(0);
-  const aiModelVersionRef = useRef<string>('ts-rl-pg-v1');
-  const aiPlayer: Player = humanPlayer === 'X' ? 'O' : 'X';
 
   useEffect(() => {
-    void gameService
-      .getAiModelInfo()
-      .then((info) => {
-        if (info?.version) aiModelVersionRef.current = info.version;
-      })
-      .catch(() => undefined);
-
     return () => {
       sessionRef.current += 1;
     };
   }, []);
 
-  const applyLocalOutcome = useCallback(
-    (gameMode: GameMode, gameResult: GameResult, playerSide: Player) => {
-      if (gameMode !== 'PVE' || gameResult.status === 'PLAYING') return;
-      if (gameResult.status === 'DRAW') {
-        applyMatchOutcome('DRAW');
-      } else if (gameResult.winner === playerSide) {
-        applyMatchOutcome('WIN');
-      } else {
-        applyMatchOutcome('LOSS');
-      }
-    },
-    [applyMatchOutcome],
-  );
-
-  const finalizeOfflineMatchIfNeeded = useCallback(
-    (
-      finalBoard: CellValue[],
-      finalMoves: number[],
-      gameMode: GameMode,
-      aiDiff: AiDifficulty,
-      gameResult: GameResult,
-    ) => {
-      if (gameResult.status === 'PLAYING') return;
-
-      const totalMoves = finalBoard.filter((cell) => cell !== null).length;
-      const recordedWinner =
-        gameResult.status === 'DRAW'
-          ? 'DRAW'
-          : (gameResult.winner ?? 'DRAW');
-      addMatch({
-        mode: gameMode,
-        difficulty: gameMode === 'PVE' ? aiDiff : undefined,
-        winner: recordedWinner,
-        totalMoves,
-        humanPlayer,
-        moves: finalMoves,
-        ...(gameMode === 'PVE'
-          ? { aiModelVersion: aiModelVersionRef.current }
-          : {}),
-      });
-      applyLocalOutcome(gameMode, gameResult, humanPlayer);
-    },
-    [addMatch, applyLocalOutcome, humanPlayer],
-  );
-
   const createServerMatch = useCallback(
     (nextMode: GameMode, nextDifficulty: AiDifficulty, nextHumanPlayer: Player) => {
-      if (!gameService.hasRemoteApi()) return;
       const activeSession = sessionRef.current;
       setAiThinking(true);
       void gameService
@@ -138,78 +73,9 @@ export function useGame() {
     createServerMatch(m, d, h);
   };
 
-  // Fallback offline AI: chỉ chạy khi KHÔNG có matchId từ server
-  useEffect(() => {
-    if (
-      matchId !== null ||
-      mode !== 'PVE' ||
-      currentTurn === humanPlayer ||
-      result.status !== 'PLAYING' ||
-      isAiThinking
-    ) {
-      return;
-    }
-
-    const activeSession = sessionRef.current;
-    setAiThinking(true);
-    void (async () => {
-      try {
-        const aiMoveIndex = await gameService.requestAiMove({
-          board,
-          aiPlayer,
-          difficulty,
-        });
-        if (sessionRef.current !== activeSession || aiMoveIndex === null) return;
-
-        const latest = useGameStore.getState();
-        if (
-          latest.matchId !== null ||
-          latest.result.status !== 'PLAYING' ||
-          latest.currentTurn !== aiPlayer ||
-          latest.board[aiMoveIndex] !== null
-        ) {
-          return;
-        }
-
-        const afterAiBoard = [...latest.board];
-        afterAiBoard[aiMoveIndex] = aiPlayer;
-        const afterAiMoves = [...latest.moves, aiMoveIndex];
-        const afterAiResult = checkGameResult(afterAiBoard);
-        setBoard(afterAiBoard);
-        setMoves(afterAiMoves);
-        setCurrentTurn(humanPlayer);
-        setResult(afterAiResult);
-        finalizeOfflineMatchIfNeeded(
-          afterAiBoard,
-          afterAiMoves,
-          mode,
-          difficulty,
-          afterAiResult,
-        );
-      } finally {
-        if (sessionRef.current === activeSession) setAiThinking(false);
-      }
-    })();
-  }, [
-    aiPlayer,
-    board,
-    currentTurn,
-    difficulty,
-    finalizeOfflineMatchIfNeeded,
-    humanPlayer,
-    isAiThinking,
-    matchId,
-    mode,
-    result.status,
-    setAiThinking,
-    setBoard,
-    setCurrentTurn,
-    setMoves,
-    setResult,
-  ]);
-
   const makeMove = async (index: number) => {
     if (
+      !matchId ||
       board[index] !== null ||
       result.status !== 'PLAYING' ||
       isAiThinking ||
@@ -218,50 +84,29 @@ export function useGame() {
       return;
     }
 
-    // Luồng server-authoritative qua /api/v1/matches/:id/move
-    if (matchId) {
-      const activeSession = sessionRef.current;
-      setAiThinking(true);
-      try {
-        const updated = await gameService.submitMatchMove(matchId, index);
-        if (sessionRef.current !== activeSession) return;
-        syncFromServerMatch(updated);
-        if (updated.status !== 'PLAYING') {
-          applyLocalOutcome(
-            updated.mode,
-            {
-              status: updated.status,
-              winner: updated.winner,
-              winningLine: updated.winningLine,
-            },
-            updated.humanPlayer,
-          );
-          refreshHistory();
-        }
-      } finally {
-        if (sessionRef.current === activeSession) setAiThinking(false);
+    const activeSession = sessionRef.current;
+    setAiThinking(true);
+    try {
+      const updated = await gameService.submitMatchMove(matchId, index);
+      if (sessionRef.current !== activeSession) return;
+      syncFromServerMatch(updated);
+      if (updated.status !== 'PLAYING') {
+        refreshHistory();
+        // Elo do server tính, lấy lại hồ sơ thay vì tự cộng ở client
+        void authService
+          .fetchProfile()
+          .then((profile) => {
+            if (profile) useAuthStore.getState().setUser(profile);
+          })
+          .catch(() => undefined);
       }
-      return;
+    } catch {
+      // Lỗi (mất mạng, xung đột 409...): đồng bộ lại trạng thái ván từ server
+      const latest = await gameService.getMatch(matchId).catch(() => null);
+      if (latest && sessionRef.current === activeSession) syncFromServerMatch(latest);
+    } finally {
+      if (sessionRef.current === activeSession) setAiThinking(false);
     }
-
-    // Luồng offline fallback
-    const nextBoard = [...board];
-    nextBoard[index] = currentTurn;
-    const nextMoves = [...moves, index];
-    const nextResult = checkGameResult(nextBoard);
-    const nextTurn: Player = currentTurn === 'X' ? 'O' : 'X';
-
-    setBoard(nextBoard);
-    setMoves(nextMoves);
-    setCurrentTurn(nextTurn);
-    setResult(nextResult);
-    finalizeOfflineMatchIfNeeded(
-      nextBoard,
-      nextMoves,
-      mode,
-      difficulty,
-      nextResult,
-    );
   };
 
   return {

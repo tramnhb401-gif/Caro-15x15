@@ -6,6 +6,7 @@ export const loginSchema = z.object({
 });
 
 export const registerSchema = loginSchema.extend({
+  password: z.string().min(8, 'Mật khẩu phải từ 8 ký tự trở lên.'),
   username: z
     .string()
     .trim()

@@ -20,6 +20,6 @@ export class AiController {
 
   @Post('move')
   move(@Body() body: AiMoveBodyDto) {
-    return this.getAiMove.execute(body.board, body.ai_player, body.difficulty);
+    return this.getAiMove.executeAsync(body.board, body.ai_player, body.difficulty);
   }
 }

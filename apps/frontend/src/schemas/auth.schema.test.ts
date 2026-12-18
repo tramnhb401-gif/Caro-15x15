@@ -29,15 +29,25 @@ describe('Zod Auth Schemas (loginSchema & registerSchema)', () => {
       registerSchema.safeParse({
         username: 'A',
         email: 'vy@uth.edu.vn',
-        password: '1234',
+        password: '12345678',
       }).success,
     ).toBe(false);
 
     const ok = registerSchema.safeParse({
       username: 'NganVy',
       email: 'vy@uth.edu.vn',
-      password: '1234',
+      password: '12345678',
     });
     expect(ok.success).toBe(true);
+  });
+
+  it('4. registerSchema từ chối mật khẩu < 8 ký tự', () => {
+    expect(
+      registerSchema.safeParse({
+        username: 'NganVy',
+        email: 'vy@uth.edu.vn',
+        password: '1234567',
+      }).success,
+    ).toBe(false);
   });
 });

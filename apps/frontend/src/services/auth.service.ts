@@ -43,6 +43,12 @@ function isUnauthorized(error: unknown): boolean {
 }
 
 export const authService = {
+  async fetchProfile(): Promise<UserProfile | null> {
+    if (!hasRemoteApi()) return null;
+    const dto = await httpClient.get<UserProfileDto>('/api/v1/auth/me');
+    return mapUserProfileDtoToDomain(dto);
+  },
+
   async restoreSession(): Promise<UserProfile | null> {
     if (!hasRemoteApi()) return null;
 

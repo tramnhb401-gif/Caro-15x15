@@ -39,6 +39,9 @@ export class Match {
   @Prop({ type: String, enum: ['X', 'O', null], default: null })
   winner: Player | null;
 
+  @Prop({ default: 0 })
+  version: number;
+
   @Prop({ type: [Number], default: [] })
   winningLine: number[];
 }

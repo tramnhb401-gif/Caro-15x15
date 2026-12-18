@@ -34,14 +34,16 @@ export function createSocketClient(): SocketClient {
       lastToken = token;
       status = 'connecting';
 
-      const fullUrl = token ? `${url}?token=${encodeURIComponent(token)}` : url;
-      socket = new WebSocket(fullUrl);
+      // Token gửi qua message đầu tiên, không đặt trên URL để khỏi lọt vào log/proxy
+      const ws = new WebSocket(url);
+      socket = ws;
 
-      socket.onopen = () => {
+      ws.onopen = () => {
         status = 'connected';
         retryAttempt = 0;
+        if (token) ws.send(JSON.stringify({ event: 'auth', payload: { token } }));
       };
-      socket.onmessage = (evt) => {
+      ws.onmessage = (evt) => {
         try {
           const parsed = JSON.parse(String(evt.data)) as { event?: string; payload?: unknown };
           if (!parsed.event) return;
@@ -50,12 +52,13 @@ export function createSocketClient(): SocketClient {
           // bỏ qua gói tin không đúng JSON
         }
       };
-      socket.onclose = () => {
+      ws.onclose = (evt) => {
+        if (evt.code === 4401) manualClose = true; // token bị từ chối: không retry vô hạn
         status = 'disconnected';
         socket = null;
         scheduleReconnect();
       };
-      socket.onerror = () => {
+      ws.onerror = () => {
         socket?.close();
       };
     },

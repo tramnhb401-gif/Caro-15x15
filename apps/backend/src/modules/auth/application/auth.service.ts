@@ -123,8 +123,8 @@ export class AuthService {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new BadRequestException('Email không đúng định dạng.');
     }
-    if (password.length < 4) {
-      throw new BadRequestException('Mật khẩu phải từ 4 ký tự trở lên.');
+    if (password.length < 8) {
+      throw new BadRequestException('Mật khẩu phải từ 8 ký tự trở lên.');
     }
   }
 

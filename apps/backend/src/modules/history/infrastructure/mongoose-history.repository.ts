@@ -66,19 +66,19 @@ export class MongooseHistoryRepository implements IHistoryRepository {
     winner: Player | 'DRAW',
     humanPlayer: Player = 'X',
   ): Promise<void> {
-    const user = await this.userModel.findById(userId).exec();
-    if (!user) return;
-
-    if (winner === 'DRAW') {
-      user.draws += 1;
-      user.elo = Math.max(100, user.elo + 5);
-    } else if (winner === humanPlayer) {
-      user.wins += 1;
-      user.elo += 25;
-    } else {
-      user.losses += 1;
-      user.elo = Math.max(100, user.elo - 15);
-    }
-    await user.save();
+    const result: 'wins' | 'losses' | 'draws' =
+      winner === 'DRAW' ? 'draws' : winner === humanPlayer ? 'wins' : 'losses';
+    const delta = result === 'draws' ? 5 : result === 'wins' ? 25 : -15;
+    // Một lệnh update dạng pipeline: nguyên tử, không bị ghi đè khi 2 ván kết thúc cùng lúc
+    await this.userModel
+      .updateOne({ _id: userId }, [
+        {
+          $set: {
+            [result]: { $add: [`$${result}`, 1] },
+            elo: { $max: [100, { $add: ['$elo', delta] }] },
+          },
+        },
+      ])
+      .exec();
   }
 }

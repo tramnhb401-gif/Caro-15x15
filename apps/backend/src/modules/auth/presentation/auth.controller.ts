@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from '../application/auth.service';
 import { AuthGuard } from '../application/auth.guard';
 import { LoginBodyDto, RegisterBodyDto } from './dto/auth.dto';
@@ -19,12 +20,15 @@ import { LoginBodyDto, RegisterBodyDto } from './dto/auth.dto';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  // Chống dò mật khẩu: tối đa 5 lần/phút/IP
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   register(@Body() body: RegisterBodyDto) {
     return this.authService.register(body.username, body.email, body.password);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   login(@Body() body: LoginBodyDto) {

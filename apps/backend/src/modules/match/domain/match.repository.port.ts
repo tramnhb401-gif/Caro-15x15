@@ -11,6 +11,7 @@ export const MATCH_REPOSITORY = Symbol('MATCH_REPOSITORY');
 
 export interface MatchEntity extends MatchResponseDto {
   userId: string;
+  version: number;
 }
 
 export interface CreateMatchRecord {
@@ -40,6 +41,7 @@ export interface IMatchRepository {
   findById(matchId: string): Promise<MatchEntity | null>;
   updateState(
     matchId: string,
+    expectedVersion: number,
     input: UpdateMatchStateInput,
-  ): Promise<MatchEntity | null>;
+  ): Promise<MatchEntity | null>; // null khi version không khớp (xung đột)
 }

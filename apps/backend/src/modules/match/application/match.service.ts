@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -49,7 +50,11 @@ export class MatchService {
 
     // Nếu người chơi cầm O ở chế độ PVE -> AI (X) đi nước mở màn ngay
     if (dto.mode === 'PVE' && humanPlayer === 'O' && dto.difficulty) {
-      const aiRes = this.getAiMove.execute(board, 'X', dto.difficulty);
+      const aiRes = await this.getAiMove.executeAsync(
+        board,
+        'X',
+        dto.difficulty,
+      );
       if (aiRes.move_index !== null) {
         board[aiRes.move_index] = 'X';
         moves.push(aiRes.move_index);
@@ -88,6 +93,12 @@ export class MatchService {
     if (match.status !== 'PLAYING') {
       throw new BadRequestException('Ván đấu đã kết thúc.');
     }
+    if (!Number.isInteger(moveIndex) || moveIndex < 0 || moveIndex >= TOTAL_CELLS) {
+      throw new BadRequestException('Nước đi không hợp lệ.');
+    }
+    if (match.mode === 'PVE' && match.currentTurn !== match.humanPlayer) {
+      throw new BadRequestException('Chưa đến lượt của bạn.');
+    }
     if (match.board[moveIndex] !== null) {
       throw new BadRequestException('Ô này đã được đánh.');
     }
@@ -109,7 +120,11 @@ export class MatchService {
       match.difficulty
     ) {
       const aiPlayer: Player = match.humanPlayer === 'X' ? 'O' : 'X';
-      const aiRes = this.getAiMove.execute(board, aiPlayer, match.difficulty);
+      const aiRes = await this.getAiMove.executeAsync(
+        board,
+        aiPlayer,
+        match.difficulty,
+      );
       if (aiRes.move_index !== null) {
         board[aiRes.move_index] = aiPlayer;
         moves.push(aiRes.move_index);
@@ -118,7 +133,7 @@ export class MatchService {
       }
     }
 
-    const updated = await this.matchRepo.updateState(match.id, {
+    const updated = await this.matchRepo.updateState(match.id, match.version, {
       board,
       moves,
       currentTurn: nextTurn,
@@ -126,7 +141,10 @@ export class MatchService {
       winner: result.winner,
       winningLine: result.winningLine,
     });
-    if (!updated) throw new NotFoundException('Không tìm thấy ván đấu.');
+    // Khóa lạc quan: có request khác đã sửa ván này trong lúc ta tính toán
+    if (!updated) {
+      throw new ConflictException('Ván đấu vừa thay đổi, vui lòng thử lại.');
+    }
 
     // 3. Nếu ván vừa kết thúc -> Server tự lưu lịch sử (kèm moves + aiModelVersion) & cập nhật Elo
     if (result.status !== 'PLAYING') {
