@@ -176,7 +176,7 @@ check(
 console.log('\n=== 6. BACKEND CLEAN ARCHITECTURE, API & OPS ===');
 const backendMain = readText('apps/backend/src/main.ts');
 const authCtrl = readText(
-  'apps/backend/src/modules/auth/presentation/auth.controller.ts',
+  'apps/backend/src/modules/auth/auth.controller.ts',
 );
 const aiMod = readText('apps/backend/src/modules/ai/ai.module.ts');
 check(
@@ -187,12 +187,12 @@ check(
     readJson('apps/backend/package.json')?.name === '@caro/backend',
 );
 check(
-  'Đủ tầng domain/ & infrastructure/ cho auth, match, history, leaderboard, ai',
-  exists('apps/backend/src/modules/auth/domain/auth.repository.port.ts') &&
-    exists('apps/backend/src/modules/match/domain/match.repository.port.ts') &&
-    exists('apps/backend/src/modules/history/domain/history.repository.port.ts') &&
-    exists('apps/backend/src/modules/leaderboard/domain/leaderboard.repository.port.ts') &&
-    exists('apps/backend/src/modules/ai/domain/ai-model.repository.port.ts'),
+  'Đủ Repository cho auth, match, history, leaderboard, ai',
+  exists('apps/backend/src/modules/auth/auth.repository.ts') &&
+    exists('apps/backend/src/modules/match/match.repository.ts') &&
+    exists('apps/backend/src/modules/history/history.repository.ts') &&
+    exists('apps/backend/src/modules/leaderboard/leaderboard.repository.ts') &&
+    exists('apps/backend/src/modules/ai/ai-model.repository.ts'),
 );
 check(
   'AuthController dùng RegisterBodyDto/LoginBodyDto + Swagger ApiTags',
@@ -224,11 +224,11 @@ check(
 );
 check(
   'Có unit test cho auth, match, history, leaderboard, ai và realtime',
-  exists('apps/backend/src/modules/auth/application/auth.service.spec.ts') &&
-    exists('apps/backend/src/modules/match/application/match.service.spec.ts') &&
-    exists('apps/backend/src/modules/history/application/history.service.spec.ts') &&
-    exists('apps/backend/src/modules/leaderboard/application/leaderboard.service.spec.ts') &&
-    exists('apps/backend/src/modules/ai/application/get-ai-move.use-case.spec.ts') &&
+  exists('apps/backend/src/modules/auth/auth.service.spec.ts') &&
+    exists('apps/backend/src/modules/match/match.service.spec.ts') &&
+    exists('apps/backend/src/modules/history/history.service.spec.ts') &&
+    exists('apps/backend/src/modules/leaderboard/leaderboard.service.spec.ts') &&
+    exists('apps/backend/src/modules/ai/ai.service.spec.ts') &&
     exists('apps/backend/src/modules/realtime/realtime.gateway.spec.ts'),
 );
 

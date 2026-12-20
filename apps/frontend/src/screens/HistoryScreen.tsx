@@ -52,7 +52,7 @@ export function HistoryScreen() {
             {matches.map((item) => {
               const isDraw = item.winner === 'DRAW';
               const humanSide = item.humanPlayer ?? 'X';
-              const isPlayerWin = item.mode === 'PVE' && item.winner === humanSide;
+              const isPlayerWin = item.mode !== 'PVP_LOCAL' && item.winner === humanSide;
               const badgeClass = isDraw
                 ? 'bg-amber-100 text-amber-700'
                 : isPlayerWin || item.mode === 'PVP_LOCAL'
@@ -65,7 +65,11 @@ export function HistoryScreen() {
                   ? isPlayerWin
                     ? 'Bạn thắng'
                     : 'AI thắng'
-                  : `${item.winner} thắng`;
+                  : item.mode === 'PVP_ONLINE'
+                    ? isPlayerWin
+                      ? 'Bạn thắng'
+                      : 'Đối thủ thắng'
+                    : `${item.winner} thắng`;
 
               return (
                 <View
@@ -76,7 +80,9 @@ export function HistoryScreen() {
                     <Text className="text-base font-bold text-slate-900">
                       {item.mode === 'PVE'
                         ? `Đấu với AI (${item.difficulty})`
-                        : 'Chơi 2 người'}
+                        : item.mode === 'PVP_ONLINE'
+                          ? 'Đấu online'
+                          : 'Chơi 2 người'}
                     </Text>
                     <Text className="mt-0.5 text-xs text-slate-500">
                       {item.totalMoves} nước đi •{' '}

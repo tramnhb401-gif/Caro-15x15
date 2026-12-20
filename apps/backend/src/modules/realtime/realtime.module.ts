@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { HistoryModule } from '../history/history.module';
-import { RealtimeGateway } from './application/realtime.gateway';
+import { RealtimeGateway } from './realtime.gateway';
 
 @Module({
   imports: [AuthModule, HistoryModule],

@@ -1,9 +1,8 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { AiController } from './presentation/ai.controller';
-import { GetAiMoveUseCase } from './application/get-ai-move.use-case';
-import { AI_MODEL_REPOSITORY } from './domain/ai-model.repository.port';
-import { MongooseAiModelRepository } from './infrastructure/mongoose-ai-model.repository';
+import { AiController } from './ai.controller';
+import { AiModelRepository } from './ai-model.repository';
+import { AiService } from './ai.service';
 import { AiModel, AiModelSchema } from './schemas/ai-model.schema';
 
 @Module({
@@ -11,13 +10,7 @@ import { AiModel, AiModelSchema } from './schemas/ai-model.schema';
     MongooseModule.forFeature([{ name: AiModel.name, schema: AiModelSchema }]),
   ],
   controllers: [AiController],
-  providers: [
-    GetAiMoveUseCase,
-    {
-      provide: AI_MODEL_REPOSITORY,
-      useClass: MongooseAiModelRepository,
-    },
-  ],
-  exports: [GetAiMoveUseCase],
+  providers: [AiService, AiModelRepository],
+  exports: [AiService],
 })
 export class AiModule {}

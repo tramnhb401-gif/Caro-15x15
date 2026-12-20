@@ -9,7 +9,7 @@ export class MatchHistory {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   userId: Types.ObjectId;
 
-  @Prop({ enum: ['X', 'O'], default: 'X' })
+  @Prop({ type: String, enum: ['X', 'O'], default: 'X' })
   humanPlayer: Player;
 
   @Prop({ type: [Number], default: [] })
@@ -18,13 +18,13 @@ export class MatchHistory {
   @Prop({ type: String })
   aiModelVersion?: string; // vd: "minimax-v1" hoặc "rl-ppo-v3"
 
-  @Prop({ required: true, enum: ['PVP_LOCAL', 'PVP_ONLINE', 'PVE'] })
+  @Prop({ type: String, required: true, enum: ['PVP_LOCAL', 'PVP_ONLINE', 'PVE'] })
   mode: GameMode;
 
-  @Prop({ enum: ['easy', 'medium', 'hard'] })
+  @Prop({ type: String, enum: ['easy', 'medium', 'hard'] })
   difficulty?: AiDifficulty;
 
-  @Prop({ required: true, enum: ['X', 'O', 'DRAW'] })
+  @Prop({ type: String, required: true, enum: ['X', 'O', 'DRAW'] })
   winner: Player | 'DRAW';
 
   @Prop({ required: true, min: 1, max: TOTAL_CELLS })

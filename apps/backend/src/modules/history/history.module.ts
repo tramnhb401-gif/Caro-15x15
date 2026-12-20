@@ -1,15 +1,11 @@
-import { HISTORY_REPOSITORY } from './domain/history.repository.port';
-import { MongooseHistoryRepository } from './infrastructure/mongoose-history.repository';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
 import { User, UserSchema } from '../auth/schemas/user.schema';
-import { HistoryService } from './application/history.service';
-import { HistoryController } from './presentation/history.controller';
-import {
-  MatchHistory,
-  MatchHistorySchema,
-} from './schemas/match-history.schema';
+import { HistoryController } from './history.controller';
+import { HistoryRepository } from './history.repository';
+import { HistoryService } from './history.service';
+import { MatchHistory, MatchHistorySchema } from './schemas/match-history.schema';
 
 @Module({
   imports: [
@@ -20,13 +16,7 @@ import {
     ]),
   ],
   controllers: [HistoryController],
-  providers: [
-    HistoryService,
-    {
-      provide: HISTORY_REPOSITORY,
-      useClass: MongooseHistoryRepository,
-    },
-  ],
-  exports: [HISTORY_REPOSITORY],
+  providers: [HistoryService, HistoryRepository],
+  exports: [HistoryRepository],
 })
 export class HistoryModule {}

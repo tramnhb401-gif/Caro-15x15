@@ -141,7 +141,7 @@ export function LoginScreen() {
                 value={value}
                 onBlur={onBlur}
                 onChangeText={onChange}
-                placeholder="Tối thiểu 4 ký tự"
+                placeholder={isRegisterMode ? 'Tối thiểu 8 ký tự' : 'Nhập mật khẩu'}
                 secureTextEntry
                 className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-base text-slate-900"
               />

@@ -1,22 +1,15 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { User, UserSchema } from '../auth/schemas/user.schema';
-import { LeaderboardController } from './presentation/leaderboard.controller';
-import { LeaderboardService } from './application/leaderboard.service';
-import { LEADERBOARD_REPOSITORY } from './domain/leaderboard.repository.port';
-import { MongooseLeaderboardRepository } from './infrastructure/mongoose-leaderboard.repository';
+import { LeaderboardController } from './leaderboard.controller';
+import { LeaderboardRepository } from './leaderboard.repository';
+import { LeaderboardService } from './leaderboard.service';
 
 @Module({
   imports: [
     MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
   ],
   controllers: [LeaderboardController],
-  providers: [
-    LeaderboardService,
-    {
-      provide: LEADERBOARD_REPOSITORY,
-      useClass: MongooseLeaderboardRepository,
-    },
-  ],
+  providers: [LeaderboardService, LeaderboardRepository],
 })
 export class LeaderboardModule {}

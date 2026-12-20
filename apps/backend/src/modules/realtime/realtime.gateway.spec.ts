@@ -2,9 +2,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { MatchHistoryDto } from '@caro/shared';
 import { WebSocket } from 'ws';
-import type { AuthService } from '../auth/application/auth.service';
-import type { IHistoryRepository } from '../history/domain/history.repository.port';
-import { RealtimeGateway } from './application/realtime.gateway';
+import type { AuthService } from '../auth/auth.service';
+import { HistoryRepository } from '../history/history.repository';
+import { RealtimeGateway } from './realtime.gateway';
 
 type Msg = { event: string; payload: unknown };
 
@@ -51,7 +51,7 @@ describe('RealtimeGateway', () => {
       updatePlayerElo: async (userId: string, winner: string, role?: string) => {
         elo.push({ userId, winner, role });
       },
-    } as unknown as IHistoryRepository;
+    } as unknown as HistoryRepository;
     gateway = new RealtimeGateway(auth, history);
     server = createServer();
     gateway.attach(server);
